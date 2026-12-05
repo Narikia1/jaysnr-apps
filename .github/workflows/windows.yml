@@ -24,7 +24,6 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
-      AVALONIA_TELEMETRY_OPTOUT: 1
       EVIDENCE: ${{ github.workspace }}\evidence
     steps:
       - uses: actions/checkout@v4
@@ -205,6 +204,36 @@ jobs:
           Copy-Item $cut.FullName (Join-Path $env:EVIDENCE 'recovered.mp4')
           & $ffmpeg -hide_banner -i $cut.FullName 2>&1 | Select-String 'Duration|Stream' | Out-File (Join-Path $env:EVIDENCE 'recovered.txt')
           Get-Content (Join-Path $env:EVIDENCE 'recovered.txt')
+          exit 0
+
+      - name: French and German at large text size, as the engineering rules ask
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\JaySnr\JaySnr.exe'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Save-Screen($name) {
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $shot = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $shot.Save((Join-Path $env:EVIDENCE $name))
+          }
+          # Windows' own Text size setting at 150 %, which WinUI apps read when they start.
+          New-Item -Path 'HKCU:\Software\Microsoft\Accessibility' -Force | Out-Null
+          Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Accessibility' -Name TextScaleFactor -Value 150 -Type DWord
+          Remove-Item Env:JAYSNR_TEST_RECORD -ErrorAction SilentlyContinue
+          Remove-Item Env:JAYSNR_TEST_PREFLIGHT -ErrorAction SilentlyContinue
+          foreach ($language in 'fr', 'de') {
+            # The test language works only with the status log, never in a normal launch, and is not remembered.
+            $env:JAYSNR_STATUS_LOG = Join-Path $env:EVIDENCE "status-$language.log"
+            $env:JAYSNR_TEST_LANGUAGE = $language
+            $app = Start-Process $exe -PassThru
+            Start-Sleep -Seconds 15
+            Save-Screen "studio-$language.png"
+            $running = -not $app.HasExited
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            if (-not $running) { throw "JaySnr closed by itself in $language" }
+          }
           exit 0
 
       - uses: actions/upload-artifact@v4
